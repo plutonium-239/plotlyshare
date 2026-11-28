@@ -3,20 +3,26 @@ import webbrowser
 import requests
 from datetime import datetime
 from wonderwords import RandomWord
+from typing import List
+from rich import print as richprint
+import os
 
-def test_connection(url, prj_key):
-	r = requests.get(url+'/ping', headers={'X-API-Key': prj_key})
+# # no / at end
+base_url = 'https://plotlyshare.pages.dev'
+if (custom_url := os.getenv('PLOTLYSHARE_BASE_URL')) is not None:
+	base_url = custom_url
+
+def test_connection(uid: str, cli_token: str):
+	r = requests.get(f'{base_url}/api/auth/ping_cli?user={uid}', headers={'Authorization': f'Bearer {cli_token}'})
+	# import ipdb; ipdb.set_trace()
 	if r.status_code == 200:
-		if r.text == "Hello from PlotlyShare on Space! 🚀":
+		if r.text == "Hello from PlotlyShare on cloudflare! 🌥":
 			return True, 'Connected, Message Received: ' + r.text
-		elif 'Authorization | Deta Space' in r.text:
-			return False, "No project key provided, please run this setup script again."
-		elif r.text == 'not found\n':
-			return False, "Bad app url provided, please run this setup script again."
 	elif r.status_code == 401:
-		return False, "Bad project key provided, please run this setup script again."
+		return False, "Bad CLI Token provided, please run the setup script again with a correct one."
 	else:
 		r.raise_for_status()
+	print(f"text `{r.text}`", r.status_code)
 	return False, "Unknown error occured, please run this setup script again. "
 
 def open_url_in_browser(url, using=None, new=0, autoraise=True):
@@ -53,13 +59,24 @@ def open_url_in_browser(url, using=None, new=0, autoraise=True):
 def ordinal(n): # converting dates to 1st etc
 	return str(n)+("th" if 4<=n%100<=20 else {1:"st",2:"nd",3:"rd"}.get(n%10, "th"))
 
+
+class Collection:
+	def __init__(self, name: str, collid: str, members: List[str]):
+		self.name = name
+		self.collid = collid
+		self.members = members
+		# !!! No subcollections from cli
+		# self.subcollections = subcollections
+
+	def add_plot(self, plotid):
+		self.members.append(plotid)
+
 class PlotlyShareRenderer(pio.base_renderers.ExternalRenderer):
 	"""
-	Renderer to upload interactive figures to your personal Deta Space.
+	Renderer to upload interactive figures to plotlyshare.
+
 	This can also open a new browser window or tab when the
 	show function is called on a figure (controllable by option `open_browser_after_upload`).
-
-	mime type: 'text/html'
 	"""
 
 	def __init__(
@@ -74,6 +91,7 @@ class PlotlyShareRenderer(pio.base_renderers.ExternalRenderer):
 		animation_opts=None,
 	):
 		self.config = config
+		self.plotlyshare_config = plotlyshare_config
 		self.auto_play = auto_play
 		self.using = using
 		self.new = new
@@ -81,31 +99,33 @@ class PlotlyShareRenderer(pio.base_renderers.ExternalRenderer):
 		self.post_script = post_script
 		self.animation_opts = animation_opts
 
-		self.base_url = plotlyshare_config['DETA_APP_URL']
-		self.auth_header = {'X-API-Key': plotlyshare_config['DETA_PROJECT_KEY']}
+		self.base_url = base_url
+		self.auth_header = {'Authorization': f"Bearer {plotlyshare_config['CLI_TOKEN']}"}
+		self.uid = plotlyshare_config['UID']
 		self.open_browser = plotlyshare_config['open_browser_after_upload']
 		self.plot_name = None
 		self.w = RandomWord()
 
+	# TODO: add function set_default() which sets plotlyshare as default renderer (maybe unset_defafult() also)
+
 	def render(self, fig):
 		# fig is a dict
-		from plotly.io import to_html
 
-		html = to_html(
-			fig,
-			config=self.config,
-			auto_play=self.auto_play,
-			include_plotlyjs="cdn",
-			include_mathjax="cdn",
-			post_script=self.post_script,
-			full_html=True,
-			animation_opts=self.animation_opts,
-			default_width="100%",
-			default_height="100%",
-			validate=False,
-		)
+		plot_data = pio.to_json(fig, engine='auto') # prefer orjson
+		assert plot_data is not None, "Plotly did not send a renderable plot."
 
-		data = {'html_text': html}
+		# TODO: add readme about config option
+		# import ipdb; ipdb.set_trace()
+		if self.plotlyshare_config.get('optimize_template', False):
+			# ! pio only lazily loads templates so can't iterate over .items - weird
+			matches_base_template = [name for name in pio.templates.keys() if fig['layout']['template'] == pio.templates[name].to_plotly_json()]
+			if len(matches_base_template) == 1:
+				import json
+				plot_dict = json.loads(plot_data)
+				plot_dict['layout']['template'] = matches_base_template[0]
+				plot_data = json.dumps(plot_dict)
+
+		data = {'plot_data': plot_data}
 		now = datetime.now()
 		
 		if self.plot_name:
@@ -117,15 +137,17 @@ class PlotlyShareRenderer(pio.base_renderers.ExternalRenderer):
 		data['timestamp'] = str(now.timestamp()).split('.')[0]
 		data['time'] = 	now.astimezone().strftime('%Y-%m-%dT%H:%M:%S%z') # seconds since epoch and timezone
 
-		r = requests.post(self.base_url+'/upload', data=data, headers=self.auth_header)
+		r = requests.post(self.base_url+'/api/upload?user='+self.uid, data=data, headers=self.auth_header)
 		if not r.ok:
-			print(f"PlotlyShare: The server at {self.base_url+'/upload'} sent an error response")
+			richprint(f"[bold on magenta] PlotlyShare: [/] [red]The server sent an error response[/]")
 			r.raise_for_status()
 
 		# print(r.content)
 		res = r.json()
-		plot_url = self.base_url+'/plot/'+res['key']
-		print(f"PlotlyShare: New plot {data['name']} created at {plot_url} of size {res['sent_bytes']/1024 :.2f}kB")
+		plot_url = self.base_url+'#/plot/'+res['key']
+		richprint(f"[bold on magenta] PlotlyShare: [/] New plot [cyan italic]{data['name']}[/]", end='')
+		# hacky but it works, idk why the whole thing in richprint has issues
+		print(f" created at {plot_url} of size {res['sent_bytes']/1024 :.2f}kB")
 
 		if self.open_browser:
 			open_url_in_browser(plot_url, self.using, self.new, self.autoraise)
@@ -133,3 +155,6 @@ class PlotlyShareRenderer(pio.base_renderers.ExternalRenderer):
 		# Reset plot name to check if passed next time
 		self.plot_name = None
 
+
+	# def start_collection(self, name) -> Collection:
+	# 	collid = random
