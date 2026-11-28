@@ -4,7 +4,7 @@ requires = ["uv_build >=0.8.2,<0.9.0"]
 
 [project]
 name = "plotlyshare"
-version = "2.0.0"
+version = "2.0.1"
 authors = [{name="plutonium239", email="plutonium.239.811@gmail.com"}]
 description = "Link-based sharing of `plotly` plots"
 readme = "README.md"

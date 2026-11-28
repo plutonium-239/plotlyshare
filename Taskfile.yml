@@ -11,6 +11,7 @@ tasks:
     cmds:
       - task: check_existing
         ignore_error: true
+      - task: check_remote
       - uv build -o dist/{{.curr_version}}
 
   upload:
@@ -20,6 +21,17 @@ tasks:
   upload-test:
     cmds:
       - uv publish --index testpypi dist/{{.curr_version}}/*
+
+  check_remote:
+    desc: Fail if the version already exists on TestPyPI
+    cmds:
+      - |
+        if curl -sf https://test.pypi.org/pypi/plotlyshare/json | jq -e '.releases | has("{{.curr_version}}")' > /dev/null; then
+          echo "Version {{.curr_version}} already exists on TestPyPI, bump the version in pyproject.toml"
+          exit 1
+        else
+          echo "Version {{.curr_version}} is free on TestPyPI"
+        fi
 
   check_existing:
     cmds:
