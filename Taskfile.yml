@@ -1,0 +1,51 @@
+# https://taskfile.dev
+
+version: '3'
+
+vars:
+  curr_version: 
+    sh: uv version --short
+
+tasks:
+  build:
+    cmds:
+      - task: check_existing
+        ignore_error: true
+      - uv build -o dist/{{.curr_version}}
+
+  upload:
+    cmds:
+      - py -m twine upload dist/{{.curr_version}}/*
+
+  check_existing:
+    cmds:
+      - defer:
+        task: _check_existing
+        vars:
+          version_exists: "{{if eq .EXIT_CODE 0}}true{{else}}false{{end}}"
+      - defer: echo {{.EXIT_CODE}}
+      - cmd: test -d dist/{{.curr_version}}
+
+  _check_existing:
+    cmds:
+      - echo {{.version_exists}}
+      - task: _check_existing_false
+        vars:
+          version_exists: 
+            ref: .version_exists 
+      - task: _check_existing_true
+        vars:
+          version_exists: 
+            ref: .version_exists
+
+  _check_existing_true:
+    status:
+      - test "{{.version_exists}}" != "true"
+    cmds:
+      - echo "dist/{{.curr_version}} already exists, forgot to increase in pyproject.toml?"
+
+  _check_existing_false:
+    status: 
+      - test "{{.version_exists}}" != "false"
+    cmds:
+      - echo hell yea
