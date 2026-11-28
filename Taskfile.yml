@@ -15,7 +15,11 @@ tasks:
 
   upload:
     cmds:
-      - py -m twine upload dist/{{.curr_version}}/*
+      - uv publish dist/{{.curr_version}}/*
+
+  upload-test:
+    cmds:
+      - uv publish --index testpypi dist/{{.curr_version}}/*
 
   check_existing:
     cmds:

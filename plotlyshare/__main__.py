@@ -3,6 +3,11 @@ import time
 from rich import console, pretty
 from plotlyshare.custom_plotly_renderer import test_connection
 
+# piped stdout on windows defaults to legacy codepage cp1252, which crashes on emojis
+for stream in (sys.stdout, sys.stderr):
+	if stream is not None and hasattr(stream, 'reconfigure'):
+		stream.reconfigure(encoding='utf-8', errors='replace')
+
 allowed_commands = ['setup', 'test', 'config', 'show_config']
 assert len(sys.argv) == 2, f'Please give only one argument out of {allowed_commands}'
 command = sys.argv[1]
@@ -19,7 +24,7 @@ else:
 	old_config = {'setup_done': False}
 
 if command == 'setup':
-	if old_config['setup_done']:
+	if old_config.get('setup_done'):
 		print('Previous setup detected, printing and resetting.')
 		pretty.pprint(old_config)
 
@@ -44,7 +49,6 @@ if command == 'setup':
 		exit(1)
 	config['UID'], config['CLI_TOKEN'] = uid_and_token.split('//')
 	pref_open_browser = c.input(r'[italic #FF84AC] Would you like to open the plot in a browser after plotting? (default: yes) (\[y]/n) [/italic #FF84AC]')
-	print(pref_open_browser)
 	if pref_open_browser.lower() in ['n', 'no']:
 		config['open_browser_after_upload'] = False
 	else:
@@ -65,8 +69,8 @@ if command == 'setup':
 			c.print('[bold red]Setup failed:[/bold red]\n'+display)
 elif command == 'test':
 	c = console.Console()
-	assert ['setup_done', 'UID', 'CLI_TOKEN'] in old_config, "Your config is [bold red]missing some keys[/], please run [bold white on deep_pink3]python -m plotlyshare setup[/] again."
-	if old_config['setup_done']:
+	assert all(key in old_config for key in ['setup_done', 'UID', 'CLI_TOKEN']), "Your config is [bold red]missing some keys[/], please run [bold white on deep_pink3]python -m plotlyshare setup[/] again."
+	if old_config.get('setup_done'):
 		with c.status('Testing credentials...', spinner='shark'):
 			passed, display = test_connection(old_config['UID'], old_config['CLI_TOKEN'])
 
@@ -83,8 +87,9 @@ elif command == 'show_config':
 elif command == 'config':
 	print(f'plotlyshare config saved at {config_file_path}:')
 	pretty.pprint(old_config)
-	if os.environ["EDITOR"]:
-		print(f'Trying to open editor {os.environ["EDITOR"]}')
+	if editor := os.environ.get('EDITOR'):
+		print(f'Trying to open editor {editor}')
 		import subprocess
-		subprocess.run(args=[os.environ['EDITOR'], config_file_path])
-		
+		subprocess.run(args=[editor, config_file_path])
+	else:
+		print('No editor configured, set the EDITOR environment variable to edit the config.')
